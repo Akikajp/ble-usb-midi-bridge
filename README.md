@@ -5,7 +5,7 @@
 A lightweight, browser-based MIDI keyboard and BLE-to-USB MIDI bridge designed for Chromebooks and Android devices. Play MIDI directly from your browser and route it to your PC's DAW with ultra-low latency—no desktop drivers or background software required.
 
 ## ✨ Features
-- **Zero Installation on Chromebook**: Runs smoothly directly in Chrome (`ble_midi.html`), even on lightweight 4GB RAM Chromebooks.
+- **Zero Installation on Chromebook**: Runs smoothly directly in Chrome (ble_midi.html) on low-spec Chromebooks without heavy apps.
 - **Customizable Layout**: Adjust key width and octave range in real time on touchscreens or with a mouse.
 - **Driverless USB-MIDI Bridge**: Uses an Android device as a hardware bridge (receiving BLE MIDI and forwarding it via standard USB MIDI), making it plug-and-play with any DAW (e.g., Cakewalk Sonar) on Windows or macOS.
 
