@@ -9,10 +9,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
-/**
- * Androidシステムが提供するUSB MIDIポート（PC側から「MIDI function」等として見えるポート）を
- * MidiManager経由で自動検出し、InputPortを開いてBLE MIDIデータをリアルタイム転送するマネージャー。
- */
 class UsbMidiHostBridge(context: Context) {
 
     private val appContext = context.applicationContext
@@ -65,7 +61,6 @@ class UsbMidiHostBridge(context: Context) {
     }
 
     private fun isTargetUsbMidiPort(info: MidiDeviceInfo): Boolean {
-        // PC側から「MIDI function」として見えるUSBポートは TYPE_USB かつ inputPortCount >= 1
         return info.type == MidiDeviceInfo.TYPE_USB && info.inputPortCount > 0
     }
 
