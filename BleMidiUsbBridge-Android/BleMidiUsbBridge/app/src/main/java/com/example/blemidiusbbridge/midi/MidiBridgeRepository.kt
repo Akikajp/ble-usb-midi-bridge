@@ -99,6 +99,14 @@ object MidiBridgeRepository {
         }
     }
 
+    fun onDebugMessage(message: String) {
+        _uiState.update { current ->
+            current.copy(
+                lastMidiSummary = message
+            )
+        }
+    }
+
     fun onBleMidiPacketReceived(blePacket: ByteArray) {
         if (blePacket.size < 3) return
 
