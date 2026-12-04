@@ -67,20 +67,23 @@ import com.example.blemidiusbbridge.midi.BleConnectionState
 import com.example.blemidiusbbridge.midi.MidiBridgeRepository
 import com.example.blemidiusbbridge.midi.MidiBridgeUiState
 import com.example.blemidiusbbridge.midi.MidiLogEntry
+import com.example.blemidiusbbridge.midi.UsbMidiHostBridge
 import com.example.blemidiusbbridge.midi.UsbMidiPortState
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var bleMidiServerManager: BleMidiServerManager
+    private lateinit var usbMidiHostBridge: UsbMidiHostBridge
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // ライブ演奏・中継中に画面がスリープしないよう常時点灯を有効化
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         bleMidiServerManager = BleMidiServerManager(applicationContext)
+        usbMidiHostBridge = UsbMidiHostBridge(applicationContext)
+        usbMidiHostBridge.start()
 
         setContent {
             val bridgeColorScheme = darkColorScheme(
@@ -111,6 +114,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         bleMidiServerManager.stop()
+        usbMidiHostBridge.stop()
         super.onDestroy()
     }
 }
@@ -157,7 +161,7 @@ fun BleUsbMidiBridgeScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Real-time GATT Peripheral to MidiDeviceService",
+                            text = "Real-time GATT Peripheral to USB MIDI Port",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF9CA3AF)
                         )
@@ -177,7 +181,6 @@ fun BleUsbMidiBridgeScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Android 12+ Bluetooth権限リクエストカード
             PermissionCard(
                 permissionsGranted = permissionsGranted,
                 onRequestPermissions = {
@@ -187,7 +190,6 @@ fun BleUsbMidiBridgeScreen(
                 }
             )
 
-            // BLE待機開始 / 停止 トグルカード
             BleControlCard(
                 isBleActive = uiState.isBleActive,
                 permissionsGranted = permissionsGranted,
@@ -195,7 +197,6 @@ fun BleUsbMidiBridgeScreen(
                 onToggleBle = onToggleBle
             )
 
-            // BLE & USB MIDI 接続状態ステータス
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -239,10 +240,8 @@ fun BleUsbMidiBridgeScreen(
                 )
             }
 
-            // 最後に受信したMIDIメッセージ (16進数表示) & 転送カウンタ
             LastMidiMessageCard(uiState = uiState)
 
-            // MIDIパケット受信履歴リスト
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -505,7 +504,7 @@ private fun LastMidiMessageCard(uiState: MidiBridgeUiState) {
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = Color(0xFF9CA3AF),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
