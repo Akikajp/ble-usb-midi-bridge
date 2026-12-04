@@ -5,6 +5,7 @@ import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
@@ -21,23 +22,26 @@ class UsbMidiHostBridge(context: Context) {
     @Suppress("DEPRECATION")
     private val deviceCallback = object : MidiManager.DeviceCallback() {
         override fun onDeviceAdded(device: MidiDeviceInfo) {
-            inspectAndConnect(device)
+            scanAndReport("Added")
         }
 
         override fun onDeviceRemoved(device: MidiDeviceInfo) {
             if (device.id == targetDeviceId) {
                 closeCurrentPort()
-                // 他に繋げるUSBポートが残っていれば再スキャン
-                scanAllDevices()
             }
+            scanAndReport("Removed")
         }
     }
 
     @Suppress("DEPRECATION")
     fun start() {
-        val manager = midiManager ?: return
+        val manager = midiManager
+        if (manager == null) {
+            reportDebug("MidiManagerがnull（非対応）")
+            return
+        }
         manager.registerDeviceCallback(deviceCallback, mainHandler)
-        scanAllDevices()
+        scanAndReport("Start")
     }
 
     @Suppress("DEPRECATION")
@@ -50,35 +54,59 @@ class UsbMidiHostBridge(context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun scanAllDevices() {
+    private fun scanAndReport(trigger: String) {
         val manager = midiManager ?: return
-        val devices = manager.devices ?: return
-        // TYPE_USB を最優先で探し、無ければ他のデバイスも試す
-        val sorted = devices.sortedByDescending { it.type == MidiDeviceInfo.TYPE_USB }
-        for (info in sorted) {
-            if (inputPort != null) break
-            inspectAndConnect(info)
+
+        // 旧APIと新APIの両方から重複なしで全デバイスをかき集める
+        val map = LinkedHashMap<Int, MidiDeviceInfo>()
+        manager.devices?.forEach { map[it.id] = it }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            manager.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM)
+                .forEach { map[it.id] = it }
+            manager.getDevicesForTransport(MidiManager.TRANSPORT_UNIVERSAL_MIDI_PACKETS)
+                .forEach { map[it.id] = it }
+        }
+
+        val allDevices = map.values.toList()
+        if (allDevices.isEmpty()) {
+            reportDebug("[$trigger] 検出デバイス0件（USB設定がMIDIか確認）")
+            return
+        }
+
+        val summaryList = allDevices.joinToString(" / ") { d ->
+            val name = d.properties.getString(MidiDeviceInfo.PROPERTY_NAME)
+                ?: d.properties.getString(MidiDeviceInfo.PROPERTY_PRODUCT)
+                ?: "NoName"
+            "id=${d.id},t=${d.type},in=${d.inputPortCount},out=${d.outputPortCount}($name)"
+        }
+        reportDebug("[$trigger] 検出(${allDevices.size}): $summaryList")
+
+        // まだ接続できていなければ接続を試す
+        if (inputPort == null) {
+            val sorted = allDevices.sortedByDescending { it.type == MidiDeviceInfo.TYPE_USB }
+            for (info in sorted) {
+                val name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
+                if (name.contains("BleMidi", ignoreCase = true)) continue
+                if (info.inputPortCount > 0) {
+                    tryOpenDevice(info, summaryList)
+                    break
+                }
+            }
         }
     }
 
-    private fun inspectAndConnect(info: MidiDeviceInfo) {
-        if (inputPort != null) return
-        if (info.inputPortCount <= 0) return
-
-        val props = info.properties
-        val name = props.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
-        // 自分自身の仮想サービスだけは除外
-        if (name.contains("BleMidi", ignoreCase = true)) return
-
+    private fun tryOpenDevice(info: MidiDeviceInfo, listLog: String) {
         val manager = midiManager ?: return
         manager.openDevice(info, { device ->
-            if (device == null) return@openDevice
+            if (device == null) {
+                reportDebug("openDevice失敗(null): $listLog")
+                return@openDevice
+            }
             if (inputPort != null) {
                 try { device.close() } catch (_: Exception) {}
                 return@openDevice
             }
 
-            // 0番から順に開けるInputPortを探す
             var openedPort: MidiInputPort? = null
             for (portIndex in 0 until info.inputPortCount) {
                 openedPort = device.openInputPort(portIndex)
@@ -91,7 +119,9 @@ class UsbMidiHostBridge(context: Context) {
                 targetDeviceId = info.id
                 MidiBridgeRepository.attachUsbReceiver(openedPort)
                 MidiBridgeRepository.updateUsbHostOpenCount(1)
+                reportDebug("接続成功! id=${info.id} ($listLog)")
             } else {
+                reportDebug("openInputPort失敗(null): $listLog")
                 try { device.close() } catch (_: Exception) {}
             }
         }, mainHandler)
@@ -104,5 +134,10 @@ class UsbMidiHostBridge(context: Context) {
         inputPort = null
         openedDevice = null
         targetDeviceId = -1
+    }
+
+    private fun reportDebug(msg: String) {
+        // 画面のログ欄にステータスを流して目視確認できるようにする
+        MidiBridgeRepository.onDebugMessage(msg)
     }
 }
