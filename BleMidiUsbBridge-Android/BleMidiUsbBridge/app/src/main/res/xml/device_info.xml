@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android MidiDeviceService ポート定義:
+  PC（DAW / Chrome Web MIDI）から見て「1入力ポート（Android -> PC 方向）」として認識させるため、
+  Android側のデバイス定義としては <output-port> を1つ公開します。
+  （PC側の受信入力ポート = Android側のMIDI送信ポート）
+-->
+<devices>
+    <device
+        manufacturer="BLE-USB Bridge"
+        product="BLE to USB MIDI Bridge">
+        <output-port name="BLE MIDI Thru" />
+    </device>
+</devices>
