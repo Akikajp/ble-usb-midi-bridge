@@ -4,6 +4,14 @@
 
 A lightweight, browser-based MIDI keyboard and BLE-to-USB MIDI bridge designed for Chromebooks and Android devices. Play MIDI directly from your browser and route it to your PC's DAW with ultra-low latency—no desktop drivers or background software required.
 
+### 🌍 Multi-Language Support & Developer Mode
+* **7 Languages Supported**: Automatically detects your device/browser language and allows instant switching from the top menu:
+  * English / 日本語 (Japanese) / 简体中文 (Simplified Chinese) / 繁體中文 (Traditional Chinese) / Español (Spanish) / Português (Portuguese) / Deutsch (German)
+* **Developer / Test Mode**: Toggleable debug mode in the Android app to keep the main UI clean during normal use while providing:
+  * Real-time Hex MIDI packet logs (`BLE Raw` & `USB TX`)
+  * Built-in **USB-MIDI Test Triggers** (Send Test Note `C4` & `CC#1`) to verify PC/DAW connectivity independently before connecting via BLE
+
+
 ## ✨ Features
 - **Zero Installation on Chromebook**: Runs smoothly directly in Chrome (ble_midi.html) on low-spec Chromebooks without heavy apps.
 - **Customizable Layout**: Adjust key width and octave range in real time on touchscreens or with a mouse.
