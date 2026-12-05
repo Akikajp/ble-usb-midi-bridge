@@ -34,3 +34,5 @@ If you find it useful or fun, giving this repository a ⭐ or supporting via Git
 ## 📄 License
 Distributed under the [MIT License](LICENSE).
 
+### 🚧 Related Projects (In Development)
+* **Web / Mobile Shortcut Pad & Trackpad Controller**: Currently developing a companion tool that turns a Chromebook, tablet, or smartphone into a customizable **PC macro/shortcut deck and wireless mouse/trackpad** for creative workflows and DAWs. Stay tuned!
