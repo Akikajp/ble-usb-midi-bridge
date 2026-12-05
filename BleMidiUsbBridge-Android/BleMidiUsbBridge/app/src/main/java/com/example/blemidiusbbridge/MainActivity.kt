@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Usb
@@ -43,6 +44,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +60,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +77,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.blemidiusbbridge.ble.BleMidiServerManager
+import com.example.blemidiusbbridge.hid.BluetoothHidBridgeManager
 import com.example.blemidiusbbridge.midi.BleConnectionState
+import com.example.blemidiusbbridge.midi.BridgeOutputMode
+import com.example.blemidiusbbridge.midi.HidConnectionState
 import com.example.blemidiusbbridge.midi.MidiBridgeRepository
 import com.example.blemidiusbbridge.midi.MidiBridgeUiState
 import com.example.blemidiusbbridge.midi.MidiLogEntry
@@ -114,6 +121,10 @@ data class UiStrings(
     val permGranted: String,
     val permNeeded: String,
     val grantPerm: String,
+    val outputModeTitle: String,
+    val modeUsbMidi: String,
+    val modeBtHid: String,
+    val modeBoth: String,
     val bleActive: String,
     val bleStopped: String,
     val bleIdle: String,
@@ -122,12 +133,16 @@ data class UiStrings(
     val usbWaiting: String,
     val usbConnected: (Int) -> String,
     val usbBoundNoHost: String,
+    val hidIdle: String,
+    val hidReady: String,
+    val hidConnected: (String) -> String,
+    val hidReconnectBtn: String,
     val lastMidiTitle: String,
     val packetCount: (Long) -> String,
     val devModeTitle: String,
     val devModeDesc: String,
     val testNoteBtn: String,
-    val testCcBtn: String,
+    val testHidBtn: String,
     val logTitle: String,
     val clearLogs: String,
     val emptyLogs: String
@@ -135,165 +150,221 @@ data class UiStrings(
 
 fun getStrings(lang: AppLanguage): UiStrings = when (lang) {
     AppLanguage.EN -> UiStrings(
-        subtitle = "BLE Peripheral to USB MIDI Bridge",
+        subtitle = "BLE to USB-MIDI & Bluetooth HID Bridge",
         permGranted = "Bluetooth Permission: Granted",
         permNeeded = "Bluetooth Permission Required (Android 12+)",
         grantPerm = "Grant",
-        bleActive = "BLE MIDI Advertising",
-        bleStopped = "BLE MIDI Stopped",
+        outputModeTitle = "PC Output Target",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "BT HID (Key/Mouse)",
+        modeBoth = "Auto (Both)",
+        bleActive = "BLE Bridge Advertising",
+        bleStopped = "BLE Bridge Stopped",
         bleIdle = "Idle",
         bleAdvertising = { "Waiting ($it)" },
         bleConnected = { "Connected: $it" },
         usbWaiting = "Waiting for USB MIDI",
         usbConnected = { "PC Port Open ($it)" },
-        usbBoundNoHost = "Service Ready (PC Not Open)",
-        lastMidiTitle = "Last MIDI Message (USB TX)",
+        usbBoundNoHost = "Service Ready (PC Closed)",
+        hidIdle = "HID Stopped",
+        hidReady = "Ready (Pair from PC BT Settings)",
+        hidConnected = { "PC Connected: $it" },
+        hidReconnectBtn = "Reconnect PC",
+        lastMidiTitle = "Last Forwarded Packet",
         packetCount = { "Packets: $it" },
         devModeTitle = "Developer / Test Mode",
-        devModeDesc = "Show Hex packet logs & USB MIDI test triggers",
-        testNoteBtn = "Send Test Note (C4)",
-        testCcBtn = "Send Test CC#1",
-        logTitle = "MIDI Thru Log (Hex)",
+        devModeDesc = "Show Hex packet logs & USB/HID test triggers",
+        testNoteBtn = "Test MIDI (C4)",
+        testHidBtn = "Test HID (Win+D)",
+        logTitle = "Bridge Thru Log (Hex)",
         clearLogs = "Clear Logs",
-        emptyLogs = "Hex logs will appear here when BLE MIDI packets arrive"
+        emptyLogs = "Hex logs will appear here when BLE packets arrive"
     )
     AppLanguage.JA -> UiStrings(
-        subtitle = "BLE → USB MIDI リアルタイム変換ブリッジ",
+        subtitle = "BLE → USB MIDI / Bluetooth HID 統合ブリッジ",
         permGranted = "Bluetooth権限: 許可済み",
         permNeeded = "Bluetooth権限が必要です (Android 12+)",
         grantPerm = "権限を許可",
-        bleActive = "BLE MIDI 待機中",
-        bleStopped = "BLE MIDI 待機停止",
+        outputModeTitle = "PC側への出力ルート切り替え",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "BT HID (操作)",
+        modeBoth = "両方 (自動)",
+        bleActive = "BLE ブリッジ待機中",
+        bleStopped = "BLE ブリッジ停止中",
         bleIdle = "停止中",
         bleAdvertising = { "待機中 ($it)" },
         bleConnected = { "接続: $it" },
         usbWaiting = "USB MIDI接続待機",
         usbConnected = { "PCポート接続 ($it)" },
         usbBoundNoHost = "Service起動済み (PC未オープン)",
-        lastMidiTitle = "最終受信 MIDI メッセージ (USB送信バイト列)",
+        hidIdle = "HID 停止中",
+        hidReady = "ペアリング待機 (PCのBT設定から接続)",
+        hidConnected = { "PC接続中: $it" },
+        hidReconnectBtn = "PC再接続",
+        lastMidiTitle = "最終受信・転送パケット",
         packetCount = { "転送数: $it" },
         devModeTitle = "詳細・テストモード (マイナー向け)",
-        devModeDesc = "16進数パケットログとUSB接続テストボタンを表示",
-        testNoteBtn = "テスト音送信 (C4)",
-        testCcBtn = "テストCC送信 (CC#1)",
-        logTitle = "MIDI Thru Log (Hex)",
+        devModeDesc = "16進数パケットログとUSB/HID送信テストボタンを表示",
+        testNoteBtn = "テスト音 (C4)",
+        testHidBtn = "テストHID (Win+D)",
+        logTitle = "Bridge Thru Log (Hex)",
         clearLogs = "ログをクリア",
-        emptyLogs = "BLE MIDIパケットを受信すると16進数ログが表示されます"
+        emptyLogs = "BLEパケットを受信すると16進数ログが表示されます"
     )
     AppLanguage.ZH_CN -> UiStrings(
-        subtitle = "BLE 外设到 USB MIDI 实时转换桥接",
+        subtitle = "BLE 到 USB MIDI / 蓝牙 HID 综合桥接",
         permGranted = "蓝牙权限：已授予",
         permNeeded = "需要蓝牙权限 (Android 12+)",
         grantPerm = "授权",
-        bleActive = "BLE MIDI 广播中",
-        bleStopped = "BLE MIDI 已停止",
+        outputModeTitle = "PC 输出目标切换",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "蓝牙 HID",
+        modeBoth = "双模式自动",
+        bleActive = "BLE 桥接广播中",
+        bleStopped = "BLE 桥接已停止",
         bleIdle = "空闲",
         bleAdvertising = { "等待连接 ($it)" },
         bleConnected = { "已连接: $it" },
         usbWaiting = "等待 USB MIDI 连接",
         usbConnected = { "PC 端口已打开 ($it)" },
-        usbBoundNoHost = "服务已就绪 (PC 未打开端口)",
-        lastMidiTitle = "最后接收的 MIDI 消息 (USB 发送)",
+        usbBoundNoHost = "服务已就绪 (PC 未打开)",
+        hidIdle = "HID 已停止",
+        hidReady = "等待配对 (从PC蓝牙添加设备)",
+        hidConnected = { "PC 已连接: $it" },
+        hidReconnectBtn = "重连PC",
+        lastMidiTitle = "最后转发数据包",
         packetCount = { "转发数: $it" },
         devModeTitle = "开发者 / 测试模式",
-        devModeDesc = "显示十六进制数据包日志与 USB MIDI 测试按钮",
-        testNoteBtn = "发送测试音符 (C4)",
-        testCcBtn = "发送测试 CC#1",
-        logTitle = "MIDI 直通日志 (Hex)",
+        devModeDesc = "显示十六进制数据包日志与测试按钮",
+        testNoteBtn = "测试音符 (C4)",
+        testHidBtn = "测试HID (Win+D)",
+        logTitle = "Bridge Thru Log (Hex)",
         clearLogs = "清空日志",
-        emptyLogs = "收到 BLE MIDI 数据包后将在此显示十六进制日志"
+        emptyLogs = "收到 BLE 数据包后将在此显示十六进制日志"
     )
     AppLanguage.ZH_TW -> UiStrings(
-        subtitle = "BLE 週邊至 USB MIDI 即時轉換橋接",
+        subtitle = "BLE 至 USB MIDI / 藍牙 HID 整合橋接",
         permGranted = "藍牙權限：已允許",
         permNeeded = "需要藍牙權限 (Android 12+)",
         grantPerm = "允許權限",
-        bleActive = "BLE MIDI 廣播中",
-        bleStopped = "BLE MIDI 已停止",
+        outputModeTitle = "PC 輸出目標切換",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "藍牙 HID",
+        modeBoth = "雙模式自動",
+        bleActive = "BLE 橋接廣播中",
+        bleStopped = "BLE 橋接已停止",
         bleIdle = "待機中",
         bleAdvertising = { "等待連線 ($it)" },
         bleConnected = { "已連線: $it" },
         usbWaiting = "等待 USB MIDI 連線",
         usbConnected = { "PC 連接埠已開啟 ($it)" },
         usbBoundNoHost = "服務已就緒 (PC 尚未開啟)",
-        lastMidiTitle = "最後接收的 MIDI 訊息 (USB 傳送)",
+        hidIdle = "HID 已停止",
+        hidReady = "等待配對 (從PC藍牙新增裝置)",
+        hidConnected = { "PC 已連線: $it" },
+        hidReconnectBtn = "重連PC",
+        lastMidiTitle = "最後轉發封包",
         packetCount = { "轉發數: $it" },
         devModeTitle = "開發者 / 測試模式",
-        devModeDesc = "顯示十六進位封包日誌與 USB MIDI 測試按鈕",
-        testNoteBtn = "傳送測試音符 (C4)",
-        testCcBtn = "傳送測試 CC#1",
-        logTitle = "MIDI 直通日誌 (Hex)",
+        devModeDesc = "顯示十六進位封包日誌與測試按鈕",
+        testNoteBtn = "測試音符 (C4)",
+        testHidBtn = "測試HID (Win+D)",
+        logTitle = "Bridge Thru Log (Hex)",
         clearLogs = "清除日誌",
-        emptyLogs = "收到 BLE MIDI 封包後將在此顯示十六進位日誌"
+        emptyLogs = "收到 BLE 封包後將在此顯示十六進位日誌"
     )
     AppLanguage.ES -> UiStrings(
-        subtitle = "Puente BLE Periférico a USB MIDI",
+        subtitle = "Puente BLE a USB MIDI y Bluetooth HID",
         permGranted = "Permiso Bluetooth: Concedido",
         permNeeded = "Se requiere permiso Bluetooth (Android 12+)",
         grantPerm = "Conceder",
-        bleActive = "BLE MIDI Activo",
-        bleStopped = "BLE MIDI Detenido",
+        outputModeTitle = "Salida hacia PC",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "BT HID",
+        modeBoth = "Ambos (Auto)",
+        bleActive = "Puente BLE Activo",
+        bleStopped = "Puente BLE Detenido",
         bleIdle = "Inactivo",
         bleAdvertising = { "Esperando ($it)" },
         bleConnected = { "Conectado: $it" },
         usbWaiting = "Esperando USB MIDI",
         usbConnected = { "Puerto PC Abierto ($it)" },
         usbBoundNoHost = "Servicio Listo (PC Cerrado)",
-        lastMidiTitle = "Último Mensaje MIDI (TX USB)",
+        hidIdle = "HID Detenido",
+        hidReady = "Listo (Emparejar desde PC)",
+        hidConnected = { "PC Conectado: $it" },
+        hidReconnectBtn = "Reconectar PC",
+        lastMidiTitle = "Último Paquete Enviado",
         packetCount = { "Paquetes: $it" },
         devModeTitle = "Modo Desarrollador / Prueba",
-        devModeDesc = "Mostrar registros Hex y botones de prueba USB MIDI",
-        testNoteBtn = "Enviar Nota (C4)",
-        testCcBtn = "Enviar CC#1",
-        logTitle = "Registro MIDI Thru (Hex)",
+        devModeDesc = "Mostrar registros Hex y botones de prueba",
+        testNoteBtn = "Prueba MIDI (C4)",
+        testHidBtn = "Prueba HID (Win+D)",
+        logTitle = "Bridge Thru Log (Hex)",
         clearLogs = "Borrar registros",
-        emptyLogs = "Los registros Hex aparecerán al recibir paquetes BLE MIDI"
+        emptyLogs = "Los registros Hex aparecerán al recibir paquetes BLE"
     )
     AppLanguage.PT -> UiStrings(
-        subtitle = "Ponte BLE Periférico para USB MIDI",
+        subtitle = "Ponte BLE para USB MIDI e Bluetooth HID",
         permGranted = "Permissão Bluetooth: Concedida",
         permNeeded = "Permissão Bluetooth Necessária (Android 12+)",
         grantPerm = "Permitir",
-        bleActive = "BLE MIDI Ativo",
-        bleStopped = "BLE MIDI Parado",
+        outputModeTitle = "Destino de Saída no PC",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "BT HID",
+        modeBoth = "Ambos (Auto)",
+        bleActive = "Ponte BLE Ativa",
+        bleStopped = "Ponte BLE Parada",
         bleIdle = "Inativo",
         bleAdvertising = { "Aguardando ($it)" },
         bleConnected = { "Conectado: $it" },
         usbWaiting = "Aguardando USB MIDI",
         usbConnected = { "Porta PC Aberta ($it)" },
         usbBoundNoHost = "Serviço Pronto (PC Fechado)",
-        lastMidiTitle = "Última Mensagem MIDI (TX USB)",
+        hidIdle = "HID Parado",
+        hidReady = "Pronto (Parear pelo PC)",
+        hidConnected = { "PC Conectado: $it" },
+        hidReconnectBtn = "Reconectar PC",
+        lastMidiTitle = "Último Pacote Enviado",
         packetCount = { "Pacotes: $it" },
         devModeTitle = "Modo Desenvolvedor / Teste",
-        devModeDesc = "Mostrar logs Hex e botões de teste USB MIDI",
-        testNoteBtn = "Enviar Nota (C4)",
-        testCcBtn = "Enviar CC#1",
-        logTitle = "Log MIDI Thru (Hex)",
+        devModeDesc = "Mostrar logs Hex e botões de teste",
+        testNoteBtn = "Teste MIDI (C4)",
+        testHidBtn = "Teste HID (Win+D)",
+        logTitle = "Bridge Thru Log (Hex)",
         clearLogs = "Limpar logs",
-        emptyLogs = "Os logs Hex aparecerão ao receber pacotes BLE MIDI"
+        emptyLogs = "Os logs Hex aparecerão ao receber pacotes BLE"
     )
     AppLanguage.DE -> UiStrings(
-        subtitle = "BLE-Peripherie zu USB-MIDI-Brücke",
+        subtitle = "BLE zu USB-MIDI & Bluetooth-HID-Brücke",
         permGranted = "Bluetooth-Berechtigung: Erteilt",
         permNeeded = "Bluetooth-Berechtigung erforderlich (Android 12+)",
         grantPerm = "Erteilen",
-        bleActive = "BLE MIDI Aktiv",
-        bleStopped = "BLE MIDI Gestoppt",
+        outputModeTitle = "PC-Ausgabeziel",
+        modeUsbMidi = "USB MIDI",
+        modeBtHid = "BT HID",
+        modeBoth = "Beide (Auto)",
+        bleActive = "BLE-Brücke Aktiv",
+        bleStopped = "BLE-Brücke Gestoppt",
         bleIdle = "Inaktiv",
         bleAdvertising = { "Wartet ($it)" },
         bleConnected = { "Verbunden: $it" },
         usbWaiting = "Warte auf USB-MIDI",
         usbConnected = { "PC-Port Offen ($it)" },
         usbBoundNoHost = "Dienst Bereit (PC Nicht Offen)",
-        lastMidiTitle = "Letzte MIDI-Nachricht (USB TX)",
+        hidIdle = "HID Gestoppt",
+        hidReady = "Bereit (Am PC koppeln)",
+        hidConnected = { "PC Verbunden: $it" },
+        hidReconnectBtn = "PC verbinden",
+        lastMidiTitle = "Letztes weitergeleitetes Paket",
         packetCount = { "Pakete: $it" },
         devModeTitle = "Entwickler- / Testmodus",
-        devModeDesc = "Hex-Paketprotokolle & USB-MIDI-Testtasten anzeigen",
-        testNoteBtn = "Testnote senden (C4)",
-        testCcBtn = "Test-CC#1 senden",
-        logTitle = "MIDI-Thru-Protokoll (Hex)",
+        devModeDesc = "Hex-Paketprotokolle & Testtasten anzeigen",
+        testNoteBtn = "Test MIDI (C4)",
+        testHidBtn = "Test HID (Win+D)",
+        logTitle = "Bridge-Thru-Protokoll (Hex)",
         clearLogs = "Protokoll löschen",
-        emptyLogs = "Hex-Protokolle erscheinen beim Empfang von BLE-MIDI-Paketen"
+        emptyLogs = "Hex-Protokolle erscheinen beim Empfang von BLE-Paketen"
     )
 }
 
@@ -301,6 +372,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var bleMidiServerManager: BleMidiServerManager
     private lateinit var usbMidiHostBridge: UsbMidiHostBridge
+    private lateinit var bluetoothHidBridgeManager: BluetoothHidBridgeManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -310,6 +382,9 @@ class MainActivity : ComponentActivity() {
 
         bleMidiServerManager = BleMidiServerManager(applicationContext)
         usbMidiHostBridge = UsbMidiHostBridge(applicationContext)
+        bluetoothHidBridgeManager = BluetoothHidBridgeManager(applicationContext)
+
+        MidiBridgeRepository.attachHidBridge(bluetoothHidBridgeManager)
         usbMidiHostBridge.start()
 
         setContent {
@@ -326,15 +401,34 @@ class MainActivity : ComponentActivity() {
                 val uiState by MidiBridgeRepository.uiState.collectAsState()
                 BleUsbMidiBridgeScreen(
                     uiState = uiState,
+                    onSelectOutputMode = { mode ->
+                        MidiBridgeRepository.setOutputMode(mode)
+                        when (mode) {
+                            BridgeOutputMode.USB_MIDI -> bluetoothHidBridgeManager.stop()
+                            BridgeOutputMode.BLUETOOTH_HID,
+                            BridgeOutputMode.BOTH -> bluetoothHidBridgeManager.start()
+                        }
+                    },
                     onToggleBle = { enabled ->
                         if (enabled) {
                             bleMidiServerManager.start()
+                            if (uiState.outputMode != BridgeOutputMode.USB_MIDI) {
+                                bluetoothHidBridgeManager.start()
+                            }
                         } else {
                             bleMidiServerManager.stop()
                         }
                     },
+                    onReconnectHid = {
+                        bluetoothHidBridgeManager.start()
+                        bluetoothHidBridgeManager.autoReconnectBondedHost()
+                    },
                     onSendTestMidi = { midiBytes, summary ->
                         usbMidiHostBridge.sendTestMidi(midiBytes, summary)
+                    },
+                    onSendTestHid = {
+                        // Left GUI (Win = 0x08) + D key (0x07) -> デスクトップ表示テスト
+                        MidiBridgeRepository.sendTestHidKeyTap(0x08, 0x07, "Win + D (Show Desktop)")
                     },
                     onClearLogs = { MidiBridgeRepository.clearLogs() }
                 )
@@ -344,7 +438,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         bleMidiServerManager.stop()
+        bluetoothHidBridgeManager.stop()
         usbMidiHostBridge.stop()
+        MidiBridgeRepository.attachHidBridge(null)
         super.onDestroy()
     }
 }
@@ -353,8 +449,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun BleUsbMidiBridgeScreen(
     uiState: MidiBridgeUiState,
+    onSelectOutputMode: (BridgeOutputMode) -> Unit,
     onToggleBle: (Boolean) -> Unit,
+    onReconnectHid: () -> Unit,
     onSendTestMidi: (ByteArray, String) -> Unit,
+    onSendTestHid: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     val context = LocalContext.current
@@ -393,13 +492,20 @@ fun BleUsbMidiBridgeScreen(
         permissionsGranted = result.values.all { it } && checkPermissionsGranted()
     }
 
+    // 権限が許可されたら初期モードに応じてHIDサービスも自動準備
+    LaunchedEffect(permissionsGranted) {
+        if (permissionsGranted && uiState.outputMode != BridgeOutputMode.USB_MIDI) {
+            onSelectOutputMode(uiState.outputMode)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            text = "BLE → USB MIDI Bridge",
+                            text = "Unified BLE Bridge",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -465,17 +571,27 @@ fun BleUsbMidiBridgeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PermissionCard(
-                permissionsGranted = permissionsGranted,
-                strings = strings,
-                onRequestPermissions = {
-                    if (requiredPermissions.isNotEmpty()) {
-                        permissionLauncher.launch(requiredPermissions)
+            if (!permissionsGranted) {
+                PermissionCard(
+                    permissionsGranted = false,
+                    strings = strings,
+                    onRequestPermissions = {
+                        if (requiredPermissions.isNotEmpty()) {
+                            permissionLauncher.launch(requiredPermissions)
+                        }
                     }
-                }
+                )
+            }
+
+            // 出力モード選択カード（USB MIDI / Bluetooth HID / 両方）
+            OutputModeSelectorCard(
+                selectedMode = uiState.outputMode,
+                enabled = permissionsGranted,
+                strings = strings,
+                onSelectMode = onSelectOutputMode
             )
 
             BleControlCard(
@@ -486,13 +602,14 @@ fun BleUsbMidiBridgeScreen(
                 onToggleBle = onToggleBle
             )
 
+            // ステータスカード（BLE + USB MIDI + Bluetooth HID）
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatusCard(
                     modifier = Modifier.weight(1f),
-                    title = "BLE Peripheral",
+                    title = "BLE Input",
                     icon = if (uiState.bleState is BleConnectionState.Connected) {
                         Icons.Rounded.BluetoothConnected
                     } else {
@@ -514,7 +631,7 @@ fun BleUsbMidiBridgeScreen(
 
                 StatusCard(
                     modifier = Modifier.weight(1f),
-                    title = "USB MIDI Output",
+                    title = "USB MIDI",
                     icon = Icons.Rounded.Usb,
                     statusText = when (val u = uiState.usbPortState) {
                         UsbMidiPortState.WaitingForUsb -> strings.usbWaiting
@@ -529,6 +646,14 @@ fun BleUsbMidiBridgeScreen(
                 )
             }
 
+            // Bluetooth HID 接続状態カード
+            HidStatusCard(
+                hidState = uiState.hidState,
+                isHidEnabled = uiState.outputMode != BridgeOutputMode.USB_MIDI,
+                strings = strings,
+                onReconnect = onReconnectHid
+            )
+
             LastMidiMessageCard(uiState = uiState, strings = strings)
 
             DeveloperModeCard(
@@ -542,9 +667,7 @@ fun BleUsbMidiBridgeScreen(
                     onSendTestMidi(byteArrayOf(0x90.toByte(), 0x3C, 0x64), "Test Note On C4")
                     onSendTestMidi(byteArrayOf(0x80.toByte(), 0x3C, 0x00), "Test Note Off C4")
                 },
-                onSendTestCc = {
-                    onSendTestMidi(byteArrayOf(0xB0.toByte(), 0x01, 0x40), "Test CC#1 Val=64")
-                }
+                onSendTestHid = onSendTestHid
             )
 
             AnimatedVisibility(
@@ -563,7 +686,7 @@ fun BleUsbMidiBridgeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -595,9 +718,7 @@ fun BleUsbMidiBridgeScreen(
                                 )
                             }
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize()
-                            ) {
+                            LazyColumn(modifier = Modifier.fillMaxSize()) {
                                 items(uiState.logs, key = { it.id }) { entry ->
                                     MidiLogRow(entry = entry)
                                     HorizontalDivider(color = Color(0xFF1A2230))
@@ -611,13 +732,13 @@ fun BleUsbMidiBridgeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeveloperModeCard(
-    isDevMode: Boolean,
+private fun OutputModeSelectorCard(
+    selectedMode: BridgeOutputMode,
+    enabled: Boolean,
     strings: UiStrings,
-    onToggleDevMode: (Boolean) -> Unit,
-    onSendTestNote: () -> Unit,
-    onSendTestCc: () -> Unit
+    onSelectMode: (BridgeOutputMode) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -628,8 +749,151 @@ private fun DeveloperModeCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = strings.outputModeTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF9CA3AF)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val options = listOf(
+                    BridgeOutputMode.USB_MIDI to strings.modeUsbMidi,
+                    BridgeOutputMode.BLUETOOTH_HID to strings.modeBtHid,
+                    BridgeOutputMode.BOTH to strings.modeBoth
+                )
+                options.forEach { (mode, label) ->
+                    val isSelected = selectedMode == mode
+                    FilterChip(
+                        selected = isSelected,
+                        enabled = enabled,
+                        onClick = { onSelectMode(mode) },
+                        modifier = Modifier.weight(1f),
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF0284C7),
+                            selectedLabelColor = Color.White,
+                            containerColor = Color(0xFF1F2937),
+                            labelColor = Color(0xFFD1D5DB)
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HidStatusCard(
+    hidState: HidConnectionState,
+    isHidEnabled: Boolean,
+    strings: UiStrings,
+    onReconnect: () -> Unit
+) {
+    val accentColor = when {
+        !isHidEnabled -> Color(0xFF6B7280)
+        hidState is HidConnectionState.Connected -> Color(0xFF22C55E)
+        hidState is HidConnectionState.ReadyForPairing -> Color(0xFF38BDF8)
+        hidState is HidConnectionState.Error -> Color(0xFFEF4444)
+        else -> Color(0xFF6B7280)
+    }
+
+    val statusText = when {
+        !isHidEnabled -> strings.hidIdle
+        hidState is HidConnectionState.Connected -> strings.hidConnected(hidState.deviceName ?: hidState.deviceAddress)
+        hidState is HidConnectionState.ReadyForPairing -> strings.hidReady
+        hidState is HidConnectionState.Error -> hidState.message
+        else -> strings.hidIdle
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
+        border = BorderStroke(1.dp, Color(0xFF1F2937)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Keyboard,
+                    contentDescription = "Bluetooth HID",
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = "Bluetooth HID (Keyboard & Mouse)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF9CA3AF)
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (isHidEnabled && hidState !is HidConnectionState.Connected) {
+                OutlinedButton(
+                    onClick = onReconnect,
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = strings.hidReconnectBtn,
+                        fontSize = 11.sp,
+                        color = Color(0xFF38BDF8)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperModeCard(
+    isDevMode: Boolean,
+    strings: UiStrings,
+    onToggleDevMode: (Boolean) -> Unit,
+    onSendTestNote: () -> Unit,
+    onSendTestHid: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
+        border = BorderStroke(1.dp, Color(0xFF1F2937)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -696,15 +960,22 @@ private fun DeveloperModeCard(
                     }
 
                     OutlinedButton(
-                        onClick = onSendTestCc,
+                        onClick = onSendTestHid,
                         modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, Color(0xFF818CF8)),
+                        border = BorderStroke(1.dp, Color(0xFF34D399)),
                         shape = RoundedCornerShape(10.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Keyboard,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = Color(0xFF34D399)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = strings.testCcBtn,
+                            text = strings.testHidBtn,
                             fontSize = 12.sp,
-                            color = Color(0xFF818CF8),
+                            color = Color(0xFF34D399),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -782,7 +1053,7 @@ private fun BleControlCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -795,7 +1066,7 @@ private fun BleControlCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "UUID: 03B80E5A-EDE8-4B33-A751-6CE34EC4C700",
+                    text = "Service: 03B80E5A-... | HID Char: 7772E5DC-...",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
@@ -837,8 +1108,8 @@ private fun StatusCard(
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -848,7 +1119,7 @@ private fun StatusCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = accentColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = title,
@@ -858,7 +1129,7 @@ private fun StatusCard(
             }
             Text(
                 text = statusText,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 color = accentColor,
                 maxLines = 2,
@@ -879,8 +1150,8 @@ private fun LastMidiMessageCard(uiState: MidiBridgeUiState, strings: UiStrings) 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -909,17 +1180,17 @@ private fun LastMidiMessageCard(uiState: MidiBridgeUiState, strings: UiStrings) 
                 border = BorderStroke(1.dp, Color(0xFF1F2937)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(modifier = Modifier.padding(10.dp)) {
                     Text(
                         text = uiState.lastPureMidiHex,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF38BDF8)
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${uiState.lastMidiSummary}  |  BLE Raw: ${uiState.lastRawBleHex}",
+                        text = "${uiState.lastMidiSummary}  |  Raw: ${uiState.lastRawBleHex}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
@@ -956,7 +1227,7 @@ private fun MidiLogRow(entry: MidiLogEntry) {
                     color = Color(0xFFF3F4F6)
                 )
                 Text(
-                    text = "(BLE: ${entry.rawBleHex})",
+                    text = "(Raw: ${entry.rawBleHex})",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     color = Color(0xFF6B7280)
@@ -979,7 +1250,7 @@ private fun MidiLogRow(entry: MidiLogEntry) {
                 color = Color(0xFF6B7280)
             )
             Text(
-                text = if (entry.sentToUsb) "USB TX" else "USB NO PORT",
+                text = entry.destinationLabel,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
