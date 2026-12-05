@@ -29,7 +29,7 @@ Since I'm still learning, the codebase was designed and implemented with the ass
 
 ## 💖 Support
 This project is completely free and open-source.  
-If you find it useful or fun, giving this repository a ⭐ or supporting via GitHub Sponsors would mean a lot!
+If you find it useful or fun, giving this repository a ⭐ or supporting via Pixiv Booth would mean a lot!
 https://akikajp.booth.pm/items/9302134
 
 ## 📄 License
