@@ -53,11 +53,27 @@ class UsbMidiHostBridge(context: Context) {
         closeCurrentPort()
     }
 
+    fun sendTestMidi(midiBytes: ByteArray, summary: String) {
+        val port = inputPort
+        val sent = if (port != null) {
+            try {
+                port.send(midiBytes, 0, midiBytes.size)
+                true
+            } catch (e: Exception) {
+                reportDebug("テスト送信エラー: ${e.message}")
+                false
+            }
+        } else {
+            false
+        }
+        val hexStr = midiBytes.joinToString(" ") { "%02X".format(it) }
+        reportDebug("[TEST TX] $hexStr ($summary) -> ${if (sent) "USB送信OK" else "USBポート未接続"}")
+    }
+
     @Suppress("DEPRECATION")
     private fun scanAndReport(trigger: String) {
         val manager = midiManager ?: return
 
-        // 旧APIと新APIの両方から重複なしで全デバイスをかき集める
         val map = LinkedHashMap<Int, MidiDeviceInfo>()
         manager.devices?.forEach { map[it.id] = it }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -81,7 +97,6 @@ class UsbMidiHostBridge(context: Context) {
         }
         reportDebug("[$trigger] 検出(${allDevices.size}): $summaryList")
 
-        // まだ接続できていなければ接続を試す
         if (inputPort == null) {
             val sorted = allDevices.sortedByDescending { it.type == MidiDeviceInfo.TYPE_USB }
             for (info in sorted) {
@@ -137,7 +152,6 @@ class UsbMidiHostBridge(context: Context) {
     }
 
     private fun reportDebug(msg: String) {
-        // 画面のログ欄にステータスを流して目視確認できるようにする
         MidiBridgeRepository.onDebugMessage(msg)
     }
 }
