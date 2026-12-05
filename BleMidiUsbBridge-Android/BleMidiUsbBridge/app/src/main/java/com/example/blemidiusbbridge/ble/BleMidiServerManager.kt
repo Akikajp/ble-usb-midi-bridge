@@ -22,8 +22,7 @@ import com.example.blemidiusbbridge.midi.MidiBridgeRepository
 import java.util.UUID
 
 /**
- * 標準BLE MIDI GATTサーバー（Peripheral）およびアドバタイズ制御クラス。
- * Chrome Web Bluetooth等からサービスUUIDで検索・接続できるように構成する。
+ * 標準BLE MIDI + カスタムHID GATTサーバー（Peripheral）およびアドバタイズ制御クラス。
  */
 class BleMidiServerManager(private val context: Context) {
 
@@ -35,6 +34,10 @@ class BleMidiServerManager(private val context: Context) {
         // 標準 BLE MIDI Characteristic UUID
         val BLE_MIDI_CHARACTERISTIC_UUID: UUID =
             UUID.fromString("7772E5DB-3868-4112-A1A9-F2669D106BF3")
+
+        // 拡張 Bluetooth HID コマンド用 Characteristic UUID
+        val BLE_HID_CHARACTERISTIC_UUID: UUID =
+            UUID.fromString("7772E5DC-3868-4112-A1A9-F2669D106BF3")
 
         // Client Characteristic Configuration Descriptor (CCCD)
         val CCCD_UUID: UUID =
@@ -54,7 +57,7 @@ class BleMidiServerManager(private val context: Context) {
     private val advertiseCallback = object : AdvertiseCallback() {
         @SuppressLint("MissingPermission")
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            val deviceName = bluetoothAdapter?.name ?: "Android BLE MIDI"
+            val deviceName = bluetoothAdapter?.name ?: "Android BLE Bridge"
             MidiBridgeRepository.updateBleState(BleConnectionState.Advertising(deviceName))
         }
 
@@ -88,7 +91,7 @@ class BleMidiServerManager(private val context: Context) {
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     if (isRunning) {
-                        val localName = runCatching { bluetoothAdapter?.name }.getOrNull() ?: "Android BLE MIDI"
+                        val localName = runCatching { bluetoothAdapter?.name }.getOrNull() ?: "Android BLE Bridge"
                         MidiBridgeRepository.updateBleState(BleConnectionState.Advertising(localName))
                     } else {
                         MidiBridgeRepository.updateBleState(BleConnectionState.Idle)
@@ -104,7 +107,9 @@ class BleMidiServerManager(private val context: Context) {
             offset: Int,
             characteristic: BluetoothGattCharacteristic
         ) {
-            if (characteristic.uuid == BLE_MIDI_CHARACTERISTIC_UUID) {
+            if (characteristic.uuid == BLE_MIDI_CHARACTERISTIC_UUID ||
+                characteristic.uuid == BLE_HID_CHARACTERISTIC_UUID
+            ) {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, byteArrayOf())
             } else {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
@@ -121,14 +126,22 @@ class BleMidiServerManager(private val context: Context) {
             offset: Int,
             value: ByteArray?
         ) {
-            if (characteristic.uuid == BLE_MIDI_CHARACTERISTIC_UUID && value != null) {
-                // 受信したBLE MIDIパケットを即座にパースしてUSB MIDIへ転送
-                MidiBridgeRepository.onBleMidiPacketReceived(value)
-                if (responseNeeded) {
-                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+            when {
+                characteristic.uuid == BLE_MIDI_CHARACTERISTIC_UUID && value != null -> {
+                    MidiBridgeRepository.onBleMidiPacketReceived(value)
+                    if (responseNeeded) {
+                        gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+                    }
                 }
-            } else if (responseNeeded) {
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+                characteristic.uuid == BLE_HID_CHARACTERISTIC_UUID && value != null -> {
+                    MidiBridgeRepository.onBleHidPacketReceived(value)
+                    if (responseNeeded) {
+                        gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+                    }
+                }
+                responseNeeded -> {
+                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, offset, null)
+                }
             }
         }
 
@@ -194,10 +207,21 @@ class BleMidiServerManager(private val context: Context) {
         midiCharacteristic.addDescriptor(cccd)
         midiService.addCharacteristic(midiCharacteristic)
 
+        // HIDコマンド受信用 Characteristic を追加
+        val hidCharacteristic = BluetoothGattCharacteristic(
+            BLE_HID_CHARACTERISTIC_UUID,
+            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or
+                BluetoothGattCharacteristic.PROPERTY_WRITE or
+                BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_WRITE or
+                BluetoothGattCharacteristic.PERMISSION_READ
+        )
+        midiService.addCharacteristic(hidCharacteristic)
+
         if (!server.addService(midiService)) {
             server.close()
             MidiBridgeRepository.setBleActive(false)
-            MidiBridgeRepository.updateBleState(BleConnectionState.Error("BLE MIDIサービスの登録に失敗しました"))
+            MidiBridgeRepository.updateBleState(BleConnectionState.Error("BLE サービスの登録に失敗しました"))
             return false
         }
 
@@ -220,8 +244,6 @@ class BleMidiServerManager(private val context: Context) {
             .setTimeout(0)
             .build()
 
-        // プライマリパケットは31バイト制限があるため128-bit Service UUIDのみを載せ、
-        // デバイス名はScanResponseに含めてChrome Web Bluetoothからの両方の検索条件に対応する
         val advertiseData = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .addServiceUuid(ParcelUuid(BLE_MIDI_SERVICE_UUID))
